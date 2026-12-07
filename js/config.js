@@ -3,10 +3,10 @@ window.STORE_CONFIG = {
   storeName: 'NANHI SI DUNIYA',
   whatsapp: '919760485886',
   phone: '+91-9760485886',
-  upiId: '', // Add the exact UPI ID from the verified BharatPe QR if needed.
+  upiId: 'BHARATPE.8Z0O1U1X4O93345@fbpe', // read directly from the shop's BharatPe QR code
   upiName: 'MR. SHAHBAZ KAZMI',
   currency: 'INR',
-  supabaseUrl: 'YOUR_SUPABASE_PROJECT_URL',
-  supabaseAnonKey: 'YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY',
+  supabaseUrl: 'https://cbzsfjhxiwxdzjejyvwe.supabase.co',
+  supabaseAnonKey: 'sb_publishable_qiHVxdcW53neYxHt9lMn2Q_F6_KUMJE',
   productBucket: 'product-images'
 };
