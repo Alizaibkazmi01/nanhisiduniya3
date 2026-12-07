@@ -6,3 +6,13 @@
 
 /* Checkout confirmation state */
 .order-success{background:#fff8f2;border:1px solid #ead8c9;border-radius:16px;padding:24px;margin:10px 0}.order-success h2{font-family:'Playfair Display',serif;color:#49362d;margin:8px 0}.order-success p{line-height:1.65}
+
+/* Hide "sample catalogue" notices once real products load from the shared database */
+html[data-catalog="live"] .sample-note{display:none}
+
+/* Checkout: errors and order-placed screen */
+.form-error{color:#b3261e;font-weight:600;margin:10px 0;min-height:1.2em}
+.checkout-layout.is-done{display:block}
+.order-done{max-width:640px;margin:0 auto;display:grid;gap:14px}
+.upi-qr{display:block;width:min(100%,300px);height:auto;margin:12px auto;border-radius:12px}
+@media (hover:hover) and (pointer:fine){.upi-app-btn{display:none}}

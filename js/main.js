@@ -23,7 +23,7 @@
   const supabaseReady = () => window.supabase && CONFIG.supabaseUrl && CONFIG.supabaseAnonKey && !String(CONFIG.supabaseUrl).startsWith('YOUR_') && !String(CONFIG.supabaseAnonKey).startsWith('YOUR_');
   async function loadSharedProducts() {
     if (!supabaseReady()) return;
-    try { const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey); const {data,error} = await client.from('products').select('*').eq('is_active', true).order('created_at', {ascending:false}); if (error) throw error; if (Array.isArray(data)) window.NSD_PRODUCTS_CACHE = data.map(p => ({...p, oldPrice:p.old_price, image:p.image_url, rating:4.8})); } catch (error) { console.warn('Shared catalogue unavailable; using bundled sample products.', error.message); }
+    try { const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey); const {data,error} = await client.from('products').select('*').eq('is_active', true).order('created_at', {ascending:false}); if (error) throw error; if (Array.isArray(data)) window.NSD_PRODUCTS_CACHE = data.map(p => ({...p, oldPrice:p.old_price, image:p.image_url, rating:4.8})); document.documentElement.dataset.catalog = 'live'; } catch (error) { console.warn('Shared catalogue unavailable; using bundled sample products.', error.message); }
   }
   const cart = () => read(CART_KEY, []);
   const saveCart = items => { write(CART_KEY, items); updateCartCount(); };
@@ -98,7 +98,7 @@
       <div class="detail-price">${money(product.price)} ${product.oldPrice ? `<del>${money(product.oldPrice)}</del>` : ''}</div>
       <p>${safe(product.description)}</p><p class="stock-note">${Number(product.stock) > 0 ? 'Availability: Please confirm current stock with our team.' : 'Please contact us to check availability.'}</p>
       <div class="detail-actions"><label class="sr-only" for="detail-qty">Quantity</label><input id="detail-qty" class="qty-input" type="number" min="1" max="99" value="1"><button class="button" type="button" data-detail-add="${safe(product.id)}">Add to cart</button></div>
-      <p class="small-note">Product photographs and details are illustrative until verified against the shop's actual stock.</p><a class="text-link" href="shop.html">← Continue shopping</a></div>`;
+      <p class="small-note sample-note">Product photographs and details are illustrative until verified against the shop's actual stock.</p><a class="text-link" href="shop.html">← Continue shopping</a></div>`;
   }
   function cartPage() {
     const target = $('#cart-content'); if (!target) return;
@@ -110,32 +110,55 @@
   }
   function checkoutPage() {
     const target = $('#checkout-items'); if (!target) return;
-    const items = cart(); const all = products();
-    if (!items.length) { target.innerHTML = '<p>Your cart is empty. <a href="shop.html">Browse products</a>.</p>'; const form = $('#checkout-form'); if (form) form.hidden = true; return; }
-    let subtotal = 0;
-    target.innerHTML = items.map(item => { const p = all.find(product => String(product.id) === String(item.id)); if (!p) return ''; subtotal += p.price * item.qty; return `<div class="checkout-item"><span>${safe(p.name)} × ${item.qty}</span><strong>${money(p.price * item.qty)}</strong></div>`; }).join('') + `<div class="summary-line summary-total"><span>Subtotal</span><strong>${money(subtotal)}</strong></div><p class="small-note">Delivery charge will be confirmed by the shop.</p>`;
-    const form = $('#checkout-form'); if (form) form.addEventListener('submit', async event => {
-      event.preventDefault(); if (!supabaseReady()) { toast('Online ordering is not active yet. Please contact the shop on WhatsApp.'); return; } if (!validWhatsApp()) { toast('Store WhatsApp number is not configured yet. Please call the shop.'); return; }
-      const submit = form.querySelector('[type=submit]'); submit.disabled = true; submit.textContent = 'Placing order…';
+    const form = $('#checkout-form');
+    const all = products();
+    const lines = cart().map(i => ({p: all.find(x => String(x.id) === String(i.id)), qty: Math.max(1, Number(i.qty) || 1)})).filter(l => l.p);
+    const total = lines.reduce((sum, l) => sum + l.p.price * l.qty, 0);
+    if (!lines.length) { target.innerHTML = '<p>Your cart is empty. <a href="shop.html">Browse products</a>.</p>'; if (form) form.hidden = true; return; }
+    target.innerHTML = lines.map(l => `<div class="checkout-item"><span>${safe(l.p.name)} × ${l.qty}</span><strong>${money(l.p.price * l.qty)}</strong></div>`).join('') + `<div class="summary-line summary-total"><span>Subtotal</span><strong>${money(total)}</strong></div><p class="small-note">Delivery charge, if any, is confirmed by the shop before dispatch.</p>`;
+    if (!form || form.dataset.ready) return; form.dataset.ready = '1';
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const err = $('#checkout-error'), btn = form.querySelector('[type=submit]'), f = new FormData(form);
+      const v = key => String(f.get(key) || '').trim();
+      const phone = v('phone').replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '');
+      const fail = text => { err.textContent = text; err.scrollIntoView({block: 'center'}); };
+      err.textContent = '';
+      if (v('name').length < 2) return fail('Please enter your full name.');
+      if (!/^[6-9]\d{9}$/.test(phone)) return fail('Please enter a valid 10-digit mobile number.');
+      if (v('address').length < 8) return fail('Please enter your full address (house, street, area).');
+      if (v('city').length < 2) return fail('Please enter your city or town.');
+      if (!/^[1-9]\d{5}$/.test(v('pin'))) return fail('Please enter a valid 6-digit PIN code.');
+      if (!supabaseReady()) return fail('Online ordering is not active yet. Please message us on WhatsApp.');
+      const choice = v('payment') || 'COD';
+      const address = `${v('address')}, ${v('city')} - ${v('pin')}`;
+      btn.disabled = true; btn.textContent = 'Placing your order…';
       try {
-        const data = new FormData(form); const lines = items.map(item => { const p = all.find(product => String(product.id) === String(item.id)); return p ? `• ${p.name} × ${item.qty} — ${money(p.price * item.qty)}` : ''; }).filter(Boolean).join('\n');
-        const total = items.reduce((sum,item) => { const p = all.find(product => String(product.id) === String(item.id)); return sum + (p ? p.price * item.qty : 0); }, 0);
-        const paymentChoice = String(data.get('payment') || 'Cash on Delivery');
-        let orderNumber = `NSD-${Date.now().toString().slice(-8)}`;
-        if (supabaseReady()) {
-          const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
-          const method = paymentChoice.includes('UPI') ? 'UPI' : paymentChoice.includes('Cash') ? 'COD' : 'WhatsApp';
-          const orderItems = items.map(item => ({product_id:String(item.id),quantity:Number(item.qty)}));
-          const {data:createdOrder,error} = await client.rpc('create_public_order',{p_customer_name:String(data.get('name')).trim(),p_phone:String(data.get('phone')).trim(),p_address:String(data.get('address')).trim(),p_payment_method:method,p_items:orderItems});
-          if (error) throw error; orderNumber = createdOrder;
-        }
-        const message = `Namaste ${CONFIG.storeName}! I have placed an order request.\nOrder: ${orderNumber}\n\n${lines}\n\nSubtotal: ${money(total)}\nCustomer: ${data.get('name')}\nPhone: ${data.get('phone')}\nAddress: ${data.get('address')}\nPayment preference: ${paymentChoice}\n\nPlease confirm stock, delivery charges and payment.`;
-        window.open(`https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(message)}`, '_blank', 'noopener');
-        localStorage.setItem('nsd_last_order', JSON.stringify({orderNumber,customer:String(data.get('name')),phone:String(data.get('phone')),total,placedAt:new Date().toISOString()}));
-        localStorage.removeItem(CART_KEY); updateCartCount();
-        form.innerHTML = `<div class="order-success"><p class="eyebrow">THANK YOU</p><h2>Your order is placed!</h2><p>Your order request <strong>${safe(orderNumber)}</strong> has been recorded. Our team will contact you to confirm availability, delivery and payment.</p><p><strong>Order total: ${money(total)}</strong></p><a class="button button-full" href="shop.html">Continue shopping</a></div>`;
-      } catch (error) { console.error(error); toast(error.message || 'Could not save your order. Please try again.'); submit.disabled = false; submit.textContent = 'Send order on WhatsApp'; }
+        const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
+        const {data: orderNumber, error} = await client.rpc('create_public_order', {p_customer_name: v('name'), p_phone: phone, p_address: address, p_payment_method: choice, p_items: lines.map(l => ({product_id: String(l.p.id), quantity: l.qty}))});
+        if (error) throw error;
+        orderDone({orderNumber, name: v('name'), phone, address, choice, total, lines});
+      } catch (e) {
+        console.error(e);
+        const m = String(e.message || '');
+        fail(/stock|no longer available|cart is empty/i.test(m) ? m : 'We could not place your order right now. Please try again, or message us on WhatsApp.');
+        btn.disabled = false; btn.textContent = 'Place order';
+      }
     });
+  }
+  function orderDone(o) {
+    localStorage.removeItem(CART_KEY); updateCartCount();
+    const itemText = o.lines.map(l => `• ${l.p.name} × ${l.qty} = ${money(l.p.price * l.qty)}`).join('\n');
+    const payText = {COD: 'Cash on Delivery', UPI: 'UPI', WhatsApp: 'To be discussed'}[o.choice];
+    const msg = `Namaste ${CONFIG.storeName}! I placed order ${o.orderNumber}.\n\n${itemText}\n\nTotal: ${money(o.total)}\nPayment: ${payText}\nName: ${o.name}\nPhone: ${o.phone}\nAddress: ${o.address}\n\nPlease confirm availability and delivery.`;
+    const wa = `https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(msg)}`;
+    const upiLink = `upi://pay?pa=${encodeURIComponent(CONFIG.upiId)}&pn=${encodeURIComponent(CONFIG.upiPayeeName || CONFIG.upiName)}&am=${o.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(o.orderNumber)}`;
+    const pay = o.choice === 'UPI'
+      ? `<div class="upi-panel"><strong>Pay ${money(o.total)} by UPI</strong><p>UPI ID: <code>${safe(CONFIG.upiId)}</code></p><a class="button button-full upi-app-btn" href="${safe(upiLink)}">Open my UPI app to pay</a><img class="upi-qr" src="images/bharatpe-qr.jpg" alt="NANHI SI DUNIYA UPI QR code" onerror="this.hidden=true"><p class="small-note">Scan the QR with any UPI app, enter ${money(o.total)} and add ${safe(o.orderNumber)} as the note. After paying, send the payment screenshot to us on WhatsApp. The shop confirms your order only after checking the payment.</p></div>`
+      : o.choice === 'COD' ? '<p>Please keep the cash ready for when your order is delivered.</p>' : '';
+    const box = $('#checkout-layout'); box.classList.add('is-done');
+    box.innerHTML = `<div class="checkout-card order-done"><p class="eyebrow">ORDER PLACED</p><h2>Thank you, ${safe(o.name)}!</h2><p>Your order number is <strong>${safe(o.orderNumber)}</strong> (total ${money(o.total)}). It is saved with the shop. Please keep this number.</p>${pay}<a class="button button-full" href="${safe(wa)}" target="_blank" rel="noopener">Send order details on WhatsApp</a><p class="small-note">Sending the message helps us confirm faster. Availability, delivery charge and the final amount are confirmed by the shop.</p><a class="text-link" href="shop.html">Continue shopping</a></div>`;
+    window.scrollTo({top: 0, behavior: 'smooth'});
   }
   function shopPage() {
     const grid = $('#shop-grid'); if (!grid) return;
