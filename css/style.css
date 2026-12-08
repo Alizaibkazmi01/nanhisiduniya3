@@ -16,3 +16,25 @@ html[data-catalog="live"] .sample-note{display:none}
 .order-done{max-width:640px;margin:0 auto;display:grid;gap:14px}
 .upi-qr{display:block;width:min(100%,300px);height:auto;margin:12px auto;border-radius:12px}
 @media (hover:hover) and (pointer:fine){.upi-app-btn{display:none}}
+
+/* Product sizes */
+.size-picker{border:0;padding:0;margin:14px 0}.size-picker legend{font-weight:700;margin-bottom:8px}
+.size-row,.size-box-row{display:flex;flex-wrap:wrap;gap:8px}
+.size-pill input{position:absolute;opacity:0}
+.size-pill span{display:inline-flex;align-items:center;justify-content:center;min-width:48px;min-height:44px;padding:0 14px;border:2px solid #e5d9cf;border-radius:999px;cursor:pointer;font-weight:600;transition:.15s}
+.size-pill input:checked+span{background:var(--brand,#4a3228);border-color:var(--brand,#4a3228);color:#fff}
+.size-pill input:focus-visible+span{outline:3px solid #8e6cf0;outline-offset:2px}
+.size-guide{margin:10px 0 16px}.size-guide summary{cursor:pointer;font-weight:600;min-height:32px}
+.size-guide table{width:100%;border-collapse:collapse;margin:8px 0;font-size:.9rem}.size-guide th,.size-guide td{border:1px solid #e5d9cf;padding:8px;text-align:left}
+.size-check{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #e5d9cf;border-radius:10px}
+.cart-size{font-weight:600}
+
+/* Out-of-stock and per-size stock */
+.product-card.is-soldout .product-image img{opacity:.45;filter:grayscale(.6)}
+.sold-tag{background:#6b6b6b;color:#fff}
+button[disabled]{opacity:.6;cursor:not-allowed}
+.size-pill.is-out span{opacity:.5;text-decoration:line-through;cursor:not-allowed;background:#f3eeea}
+.stock-note.is-out,.cart-size.is-out{color:#b3261e;font-weight:700}
+.size-stock-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:6px}
+.size-stock-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.size-qty{width:84px;min-height:40px}

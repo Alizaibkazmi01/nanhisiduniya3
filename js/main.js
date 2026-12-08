@@ -36,9 +36,9 @@
   }
   function productCard(product) {
     const wished = read(WISH_KEY, []).map(String).includes(String(product.id));
-    return `<article class="product-card">
+    return `<article class="product-card${outOfStock(product) ? ' is-soldout' : ''}">
       <a class="product-image" href="product.html?id=${encodeURIComponent(product.id)}" aria-label="View ${safe(product.name)}">
-        ${product.tag ? `<span class="product-tag">${safe(product.tag)}</span>` : ''}
+        ${outOfStock(product) ? '<span class="product-tag sold-tag">Out of stock</span>' : product.tag ? `<span class="product-tag">${safe(product.tag)}</span>` : ''}
         <img src="${safe(product.image)}" alt="${safe(product.name)}" loading="lazy">
       </a>
       <div class="product-info">
@@ -47,7 +47,7 @@
         <div class="rating">★ ${safe(product.rating || '4.8')} <span>·</span> <span class="muted">Lovely little find</span></div>
         <div class="price-line"><strong>${money(product.price)}</strong>${product.oldPrice ? `<del>${money(product.oldPrice)}</del>` : ''}</div>
         <div class="product-actions">
-          <button class="button button-small" type="button" data-add="${safe(product.id)}">Add to cart</button>
+          ${outOfStock(product) ? '<button class="button button-small" type="button" disabled>Out of stock</button>' : (product.sizes || []).length ? `<a class="button button-small" href="product.html?id=${encodeURIComponent(product.id)}">Choose size</a>` : `<button class="button button-small" type="button" data-add="${safe(product.id)}">Add to cart</button>`}
           <button class="icon-button ${wished ? 'is-wished' : ''}" type="button" data-wish="${safe(product.id)}" aria-label="${wished ? 'Remove from' : 'Add to'} wishlist">${wished ? '♥' : '♡'}</button>
         </div>
       </div>
@@ -55,16 +55,22 @@
   }
   function renderProducts(target, list) {
     if (!target) return;
-    target.innerHTML = list.length ? list.map(productCard).join('') : '<div class="empty-state"><span>♡</span><h3>No products found</h3><p>Try another search or category.</p></div>';
+    target.innerHTML = list.length ? [...list].sort((a, b) => outOfStock(a) - outOfStock(b)).map(productCard).join('') : '<div class="empty-state"><span>♡</span><h3>No products found</h3><p>Try another search or category.</p></div>';
   }
-  function addToCart(id) {
+  const lineKey = item => `${item.id}|${item.size || ''}`;
+  const sizesOf = p => p.sizes || [];
+  const outOfStock = p => p.stock !== undefined && p.stock !== null && Number(p.stock) <= 0;
+  const availableFor = (p, size) => sizesOf(p).length ? Number((p.size_stock || {})[size] || 0) : (p.stock === undefined || p.stock === null ? 99 : Number(p.stock));
+  function addToCart(id, size = '', qty = 1) {
     const product = products().find(item => String(item.id) === String(id));
     if (!product) return;
     const items = cart();
-    const existing = items.find(item => String(item.id) === String(id));
-    if (existing) existing.qty = Math.min(99, Number(existing.qty) + 1);
-    else items.push({id:String(id), qty:1});
-    saveCart(items); toast(`${product.name} added to your cart`);
+    const existing = items.find(item => lineKey(item) === `${id}|${size}`);
+    const max = availableFor(product, size), have = existing ? Number(existing.qty) : 0;
+    if (have >= max) { toast(max <= 0 ? 'Sorry, this item is out of stock' : `Only ${max} available`); return; }
+    qty = Math.min(qty, max - have, 99 - have);
+    if (existing) existing.qty = have + qty; else items.push({id:String(id), size, qty});
+    saveCart(items); toast(`${product.name}${size ? ' (' + size + ')' : ''} added to your cart`);
   }
   function toast(message) {
     let node = $('#toast');
@@ -92,19 +98,21 @@
     const product = products().find(item => String(item.id) === String(id));
     if (!product) { target.innerHTML = '<div class="empty-state"><h2>Product not found</h2><p>This product may have moved or is no longer available.</p><a class="button" href="shop.html">Browse the shop</a></div>'; return; }
     document.title = `${product.name} | NANHI SI DUNIYA`;
+    const sizes = product.sizes || [], guide = (CONFIG.sizeGuides || {})[product.size_type];
+    const sizeBlock = sizes.length ? `<fieldset class="size-picker"><legend>Select size</legend><div class="size-row">${sizes.map(s => `<label class="size-pill${availableFor(product, s) <= 0 ? ' is-out' : ''}"><input type="radio" name="size" value="${safe(s)}"${availableFor(product, s) <= 0 ? ' disabled' : ''}><span>${safe(s)}</span></label>`).join('')}</div>${sizes.some(s => availableFor(product, s) <= 0) ? '<p class="small-note">Crossed-out sizes are sold out.</p>' : ''}</fieldset>${guide ? `<details class="size-guide"><summary>Size guide</summary><table><thead><tr>${guide.head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${guide.rows.map(row => `<tr>${row.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="small-note">${guide.note || ''}</p></details>` : ''}` : '';
     target.innerHTML = `<div class="detail-image"><img src="${safe(product.image)}" alt="${safe(product.name)}"></div>
       <div class="detail-copy"><p class="eyebrow">${safe(product.category)}</p><h1>${safe(product.name)}</h1>
       <div class="rating">★ ${safe(product.rating || '4.8')} <span>·</span> Customer favourite</div>
       <div class="detail-price">${money(product.price)} ${product.oldPrice ? `<del>${money(product.oldPrice)}</del>` : ''}</div>
-      <p>${safe(product.description)}</p><p class="stock-note">${Number(product.stock) > 0 ? 'Availability: Please confirm current stock with our team.' : 'Please contact us to check availability.'}</p>
-      <div class="detail-actions"><label class="sr-only" for="detail-qty">Quantity</label><input id="detail-qty" class="qty-input" type="number" min="1" max="99" value="1"><button class="button" type="button" data-detail-add="${safe(product.id)}">Add to cart</button></div>
+      <p>${safe(product.description)}</p><p class="stock-note ${outOfStock(product) ? 'is-out' : ''}">${outOfStock(product) ? 'Out of stock. This item is unavailable until restocked.' : sizesOf(product).length ? 'Select a size to see availability.' : Number(product.stock) <= 5 ? `Only ${Number(product.stock)} left` : 'In stock'}</p>
+      ${sizeBlock}<div class="detail-actions"><label class="sr-only" for="detail-qty">Quantity</label><input id="detail-qty" class="qty-input" type="number" min="1" max="99" value="1">${outOfStock(product) ? '<button class="button" type="button" disabled>Out of stock</button>' : `<button class="button" type="button" data-detail-add="${safe(product.id)}">Add to cart</button>`}</div>
       <p class="small-note sample-note">Product photographs and details are illustrative until verified against the shop's actual stock.</p><a class="text-link" href="shop.html">← Continue shopping</a></div>`;
   }
   function cartPage() {
     const target = $('#cart-content'); if (!target) return;
     const items = cart(); const all = products();
     if (!items.length) { target.innerHTML = '<div class="empty-state"><span>♡</span><h2>Your cart is waiting for a little joy</h2><p>You have not added anything yet.</p><a class="button" href="shop.html">Explore the shop</a></div>'; return; }
-    const rows = items.map(item => { const product = all.find(p => String(p.id) === String(item.id)); if (!product) return ''; return `<article class="cart-row" data-cart-row="${product.id}"><img src="${safe(product.image)}" alt="${safe(product.name)}"><div class="cart-product"><h3>${safe(product.name)}</h3><p>${money(product.price)} each</p><button class="remove-link" type="button" data-remove="${product.id}">Remove</button></div><div class="cart-quantity"><label class="sr-only" for="qty-${product.id}">Quantity for ${safe(product.name)}</label><input id="qty-${product.id}" type="number" min="1" max="99" value="${Number(item.qty)}" data-qty="${product.id}"></div><strong class="cart-line-total">${money(product.price * item.qty)}</strong></article>`; }).join('');
+    const rows = items.map((item, n) => { const product = all.find(p => String(p.id) === String(item.id)); if (!product) return ''; const k = safe(lineKey(item)); return `<article class="cart-row"><img src="${safe(product.image)}" alt="${safe(product.name)}"><div class="cart-product"><h3>${safe(product.name)}</h3>${item.size ? `<p class="cart-size">Size: ${safe(item.size)}</p>` : ''}${availableFor(product, item.size || '') <= 0 ? '<p class="cart-size is-out">Out of stock. Please remove this item.</p>' : ''}<p>${money(product.price)} each</p><button class="remove-link" type="button" data-remove="${k}">Remove</button></div><div class="cart-quantity"><label class="sr-only" for="qty-${n}">Quantity for ${safe(product.name)}</label><input id="qty-${n}" type="number" min="1" max="99" value="${Number(item.qty)}" data-qty="${k}"></div><strong class="cart-line-total">${money(product.price * item.qty)}</strong></article>`; }).join('');
     const subtotal = items.reduce((sum,item) => { const p = all.find(product => String(product.id) === String(item.id)); return sum + (p ? p.price * item.qty : 0); }, 0);
     target.innerHTML = `<div class="cart-list">${rows}</div><aside class="cart-summary"><h2>Order summary</h2><div class="summary-line"><span>Subtotal</span><strong>${money(subtotal)}</strong></div><div class="summary-line"><span>Delivery</span><span>Confirmed on WhatsApp</span></div><div class="summary-line summary-total"><span>Estimated total</span><strong>${money(subtotal)}</strong></div><p class="small-note">Delivery charges, availability and final total will be confirmed by the store.</p><a class="button button-full" href="checkout.html">Continue to checkout</a><a class="text-link" href="shop.html">Continue shopping</a></aside>`;
   }
@@ -112,10 +120,10 @@
     const target = $('#checkout-items'); if (!target) return;
     const form = $('#checkout-form');
     const all = products();
-    const lines = cart().map(i => ({p: all.find(x => String(x.id) === String(i.id)), qty: Math.max(1, Number(i.qty) || 1)})).filter(l => l.p);
+    const lines = cart().map(i => ({size: i.size || '', p: all.find(x => String(x.id) === String(i.id)), qty: Math.max(1, Number(i.qty) || 1)})).filter(l => l.p);
     const total = lines.reduce((sum, l) => sum + l.p.price * l.qty, 0);
     if (!lines.length) { target.innerHTML = '<p>Your cart is empty. <a href="shop.html">Browse products</a>.</p>'; if (form) form.hidden = true; return; }
-    target.innerHTML = lines.map(l => `<div class="checkout-item"><span>${safe(l.p.name)} × ${l.qty}</span><strong>${money(l.p.price * l.qty)}</strong></div>`).join('') + `<div class="summary-line summary-total"><span>Subtotal</span><strong>${money(total)}</strong></div><p class="small-note">Delivery charge, if any, is confirmed by the shop before dispatch.</p>`;
+    target.innerHTML = lines.map(l => `<div class="checkout-item"><span>${safe(l.p.name)}${l.size ? ' (Size ' + safe(l.size) + ')' : ''} × ${l.qty}</span><strong>${money(l.p.price * l.qty)}</strong></div>`).join('') + `<div class="summary-line summary-total"><span>Subtotal</span><strong>${money(total)}</strong></div><p class="small-note">Delivery charge, if any, is confirmed by the shop before dispatch.</p>`;
     if (!form || form.dataset.ready) return; form.dataset.ready = '1';
     form.addEventListener('submit', async event => {
       event.preventDefault();
@@ -135,20 +143,20 @@
       btn.disabled = true; btn.textContent = 'Placing your order…';
       try {
         const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
-        const {data: orderNumber, error} = await client.rpc('create_public_order', {p_customer_name: v('name'), p_phone: phone, p_address: address, p_payment_method: choice, p_items: lines.map(l => ({product_id: String(l.p.id), quantity: l.qty}))});
+        const {data: orderNumber, error} = await client.rpc('create_public_order', {p_customer_name: v('name'), p_phone: phone, p_address: address, p_payment_method: choice, p_items: lines.map(l => ({product_id: String(l.p.id), quantity: l.qty, size: l.size}))});
         if (error) throw error;
         orderDone({orderNumber, name: v('name'), phone, address, choice, total, lines});
       } catch (e) {
         console.error(e);
         const m = String(e.message || '');
-        fail(/stock|no longer available|cart is empty/i.test(m) ? m : 'We could not place your order right now. Please try again, or message us on WhatsApp.');
+        fail(/stock|no longer available|cart is empty|valid size/i.test(m) ? m : 'We could not place your order right now. Please try again, or message us on WhatsApp.');
         btn.disabled = false; btn.textContent = 'Place order';
       }
     });
   }
   function orderDone(o) {
     localStorage.removeItem(CART_KEY); updateCartCount();
-    const itemText = o.lines.map(l => `• ${l.p.name} × ${l.qty} = ${money(l.p.price * l.qty)}`).join('\n');
+    const itemText = o.lines.map(l => `• ${l.p.name}${l.size ? ' (Size ' + l.size + ')' : ''} × ${l.qty} = ${money(l.p.price * l.qty)}`).join('\n');
     const payText = {COD: 'Cash on Delivery', UPI: 'UPI', WhatsApp: 'To be discussed'}[o.choice];
     const msg = `Namaste ${CONFIG.storeName}! I placed order ${o.orderNumber}.\n\n${itemText}\n\nTotal: ${money(o.total)}\nPayment: ${payText}\nName: ${o.name}\nPhone: ${o.phone}\nAddress: ${o.address}\n\nPlease confirm availability and delivery.`;
     const wa = `https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(msg)}`;
@@ -199,11 +207,12 @@
     const upiNode = $('#store-upi-id'); if (upiNode) upiNode.textContent = CONFIG.upiId || 'UPI ID to be configured';
     document.addEventListener('click', event => {
       const add = event.target.closest('[data-add]'); if (add) addToCart(add.dataset.add);
-      const detailAdd = event.target.closest('[data-detail-add]'); if (detailAdd) { const qty = Math.max(1,Math.min(99,Number($('#detail-qty')?.value)||1)); for (let i=0;i<qty;i++) addToCart(detailAdd.dataset.detailAdd); }
+      const detailAdd = event.target.closest('[data-detail-add]'); if (detailAdd) { const qty = Math.max(1,Math.min(99,Number($('#detail-qty')?.value)||1)); const prod = products().find(x => String(x.id) === String(detailAdd.dataset.detailAdd)); const size = $('input[name=size]:checked')?.value || ''; if ((prod?.sizes || []).length && !size) { toast('Please choose a size first'); $('.size-picker')?.scrollIntoView({block:'center'}); return; } addToCart(detailAdd.dataset.detailAdd, size, qty); }
       const wish = event.target.closest('[data-wish]'); if (wish) { toggleWish(wish.dataset.wish); wish.classList.toggle('is-wished'); wish.textContent = wish.classList.contains('is-wished') ? '♥' : '♡'; }
-      const remove = event.target.closest('[data-remove]'); if (remove) { saveCart(cart().filter(item => String(item.id) !== String(remove.dataset.remove))); cartPage(); }
+      const remove = event.target.closest('[data-remove]'); if (remove) { saveCart(cart().filter(item => lineKey(item) !== remove.dataset.remove)); cartPage(); }
     });
-    document.addEventListener('change', event => { const input = event.target.closest('[data-qty]'); if (!input) return; const id = String(input.dataset.qty); const qty = Math.max(1,Math.min(99,Number(input.value)||1)); const items = cart(); const item = items.find(entry => String(entry.id) === id); if (item) item.qty = qty; saveCart(items); cartPage(); });
+    document.addEventListener('change', event => { const sz = event.target.closest('input[name=size]'); if (sz) { const prod = products().find(p => String(p.id) === String($('[data-detail-add]')?.dataset.detailAdd)); const box = $('#detail-qty'); if (prod && box) { const max = Math.max(1, availableFor(prod, sz.value)); box.max = max; box.value = Math.min(Number(box.value) || 1, max); } } });
+    document.addEventListener('change', event => { const input = event.target.closest('[data-qty]'); if (!input) return; const id = String(input.dataset.qty); const qty = Math.max(1,Math.min(99,Number(input.value)||1)); const items = cart(); const item = items.find(entry => lineKey(entry) === id); if (item) { const prod = products().find(p => String(p.id) === String(item.id)); item.qty = Math.min(qty, Math.max(1, prod ? availableFor(prod, item.size || '') : 99)); } saveCart(items); cartPage(); });
   }
   document.addEventListener('DOMContentLoaded', init);
   window.NSD = {money, products, cart, addToCart, CONFIG};
