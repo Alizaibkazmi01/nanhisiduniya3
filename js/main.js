@@ -57,6 +57,12 @@
     if (!target) return;
     target.innerHTML = list.length ? [...list].sort((a, b) => outOfStock(a) - outOfStock(b)).map(productCard).join('') : '<div class="empty-state"><span>♡</span><h3>No products found</h3><p>Try another search or category.</p></div>';
   }
+  function homePage() {
+    const target = $('#featured-products'); if (!target) return;
+    const list = products().filter(p => p.featured).slice(0, 4);
+    if (!list.length && document.documentElement.dataset.catalog === 'live') { const box = target.closest('section'); if (box) box.hidden = true; return; }
+    renderProducts(target, list);
+  }
   const lineKey = item => `${item.id}|${item.size || ''}`;
   const sizesOf = p => p.sizes || [];
   const outOfStock = p => p.stock !== undefined && p.stock !== null && Number(p.stock) <= 0;
@@ -200,7 +206,7 @@
   }
   async function init() {
     await loadSharedProducts();
-    header(); productPage(); cartPage(); checkoutPage(); shopPage(); wishlistPage(); adminPage();
+    header(); homePage(); productPage(); cartPage(); checkoutPage(); shopPage(); wishlistPage(); adminPage();
     // Populate business contact links from js/config.js once the real details are supplied.
     $$('[data-whatsapp-link], .whatsapp-float').forEach(link => { link.href = validWhatsApp() ? `https://wa.me/${CONFIG.whatsapp}` : 'contact.html'; });
     $$('[data-phone-link]').forEach(link => { link.href = /^\+?[0-9 -]{8,18}$/.test(CONFIG.phone || '') && !String(CONFIG.phone).includes('X') ? `tel:${CONFIG.phone.replace(/[^0-9+]/g,'')}` : 'contact.html'; });
