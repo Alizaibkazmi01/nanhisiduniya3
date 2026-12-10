@@ -131,6 +131,10 @@
     if (!lines.length) { target.innerHTML = '<p>Your cart is empty. <a href="shop.html">Browse products</a>.</p>'; if (form) form.hidden = true; return; }
     target.innerHTML = lines.map(l => `<div class="checkout-item"><span>${safe(l.p.name)}${l.size ? ' (Size ' + safe(l.size) + ')' : ''} × ${l.qty}</span><strong>${money(l.p.price * l.qty)}</strong></div>`).join('') + `<div class="summary-line summary-total"><span>Subtotal</span><strong>${money(total)}</strong></div><p class="small-note">Delivery charge, if any, is confirmed by the shop before dispatch.</p>`;
     if (!form || form.dataset.ready) return; form.dataset.ready = '1';
+    const c0 = getClient();
+    if (c0) c0.auth.getSession().then(({data}) => { const u = data && data.session && data.session.user, note = $('#account-note'); if (!note) return;
+      if (u) { note.innerHTML = `Signed in as <strong>${safe(u.email)}</strong>. This order will appear in <a href="orders.html">My Orders</a>.`; const md = u.user_metadata || {}; if (!form.elements.name.value && md.full_name) form.elements.name.value = md.full_name; if (!form.elements.phone.value && md.phone) form.elements.phone.value = md.phone; }
+      else note.innerHTML = '<a href="login.html?next=checkout.html">Sign in or create an account</a> to see this order later in My Orders. You can also continue as a guest.'; });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const err = $('#checkout-error'), btn = form.querySelector('[type=submit]'), f = new FormData(form);
@@ -148,10 +152,10 @@
       const address = `${v('address')}, ${v('city')} - ${v('pin')}`;
       btn.disabled = true; btn.textContent = 'Placing your order…';
       try {
-        const client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey);
+        const client = getClient(); const sess = (await client.auth.getSession()).data.session;
         const {data: orderNumber, error} = await client.rpc('create_public_order', {p_customer_name: v('name'), p_phone: phone, p_address: address, p_payment_method: choice, p_items: lines.map(l => ({product_id: String(l.p.id), quantity: l.qty, size: l.size}))});
         if (error) throw error;
-        orderDone({orderNumber, name: v('name'), phone, address, choice, total, lines});
+        orderDone({orderNumber, name: v('name'), phone, address, choice, total, lines, loggedIn: !!sess});
       } catch (e) {
         console.error(e);
         const m = String(e.message || '');
@@ -171,7 +175,7 @@
       ? `<div class="upi-panel"><strong>Pay ${money(o.total)} by UPI</strong><p>UPI ID: <code>${safe(CONFIG.upiId)}</code></p><a class="button button-full upi-app-btn" href="${safe(upiLink)}">Open my UPI app to pay</a><img class="upi-qr" src="images/bharatpe-qr.jpg" alt="NANHI SI DUNIYA UPI QR code" onerror="this.hidden=true"><p class="small-note">Scan the QR with any UPI app, enter ${money(o.total)} and add ${safe(o.orderNumber)} as the note. After paying, send the payment screenshot to us on WhatsApp. The shop confirms your order only after checking the payment.</p></div>`
       : o.choice === 'COD' ? '<p>Please keep the cash ready for when your order is delivered.</p>' : '';
     const box = $('#checkout-layout'); box.classList.add('is-done');
-    box.innerHTML = `<div class="checkout-card order-done"><p class="eyebrow">ORDER PLACED</p><h2>Thank you, ${safe(o.name)}!</h2><p>Your order number is <strong>${safe(o.orderNumber)}</strong> (total ${money(o.total)}). It is saved with the shop. Please keep this number.</p>${pay}<a class="button button-full" href="${safe(wa)}" target="_blank" rel="noopener">Send order details on WhatsApp</a><p class="small-note">Sending the message helps us confirm faster. Availability, delivery charge and the final amount are confirmed by the shop.</p><a class="text-link" href="shop.html">Continue shopping</a></div>`;
+    box.innerHTML = `<div class="checkout-card order-done"><p class="eyebrow">ORDER PLACED</p><h2>Thank you, ${safe(o.name)}!</h2><p>Your order number is <strong>${safe(o.orderNumber)}</strong> (total ${money(o.total)}). It is saved with the shop. Please keep this number.</p>${pay}<a class="button button-full" href="${safe(wa)}" target="_blank" rel="noopener">Send order details on WhatsApp</a><p class="small-note">Sending the message helps us confirm faster. Availability, delivery charge and the final amount are confirmed by the shop.</p>${o.loggedIn ? '<a class="text-link" href="orders.html">View this order in My Orders</a>' : '<a class="text-link" href="login.html?next=orders.html">Create an account to track future orders</a>'}<a class="text-link" href="shop.html">Continue shopping</a></div>`;
     window.scrollTo({top: 0, behavior: 'smooth'});
   }
   function shopPage() {
@@ -204,9 +208,51 @@
     if (form) form.addEventListener('submit', event => { event.preventDefault(); const data = new FormData(form); const id = Number(data.get('id')) || Date.now(); const item = {id,name:data.get('name'),category:data.get('category'),price:Number(data.get('price')),oldPrice:Number(data.get('oldPrice')) || 0,stock:Number(data.get('stock')) || 0,rating:4.8,tag:'',description:data.get('description'),image:data.get('image') || 'images/product-frock.svg',featured:false}; const list = products(); const index = list.findIndex(p => Number(p.id) === id); if (index >= 0) list[index] = {...list[index],...item}; else list.unshift(item); write(CATALOG_KEY,list); form.reset(); form.elements.namedItem('id').value = ''; render(); toast('Saved in this browser only'); });
     $('#admin-reset')?.addEventListener('click', () => { localStorage.removeItem(CATALOG_KEY); render(); toast('Original sample catalogue restored'); });
   }
+  let _client;
+  const getClient = () => _client || (supabaseReady() ? (_client = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey)) : null);
+  async function accountPage() {
+    const box = $('#account-box'); if (!box) return;
+    const client = getClient(), msg = $('#auth-msg');
+    if (!client) { msg.textContent = 'Customer accounts are not active yet.'; return; }
+    const n = new URLSearchParams(location.search).get('next') || '';
+    const next = /^[a-z-]+\.html$/.test(n) ? n : 'orders.html';
+    const go = url => { window.__go = url; location.href = url; };
+    const {data: {session}} = await client.auth.getSession();
+    if (session) { box.innerHTML = `<div class="auth-card"><p>You are signed in as <strong>${safe(session.user.email)}</strong>.</p><a class="button" href="orders.html">View my orders</a> <button class="button button-ghost" id="logout-btn" type="button">Sign out</button></div>`; $('#logout-btn').onclick = async () => { await client.auth.signOut(); location.reload(); }; return; }
+    const show = (ok, text) => { msg.className = ok ? 'form-ok' : 'form-error'; msg.textContent = text; };
+    const friendly = e => { const t = String(e.message || ''); return /already registered/i.test(t) ? 'This email already has an account. Please sign in.' : /invalid login/i.test(t) ? 'Email or password is not correct.' : /not confirmed/i.test(t) ? 'Please confirm your email first, then sign in.' : /rate|too many/i.test(t) ? 'Too many attempts. Please wait a minute and try again.' : /password/i.test(t) ? t : 'Something went wrong. Please try again.'; };
+    document.querySelectorAll('[data-auth-tab]').forEach(btn => btn.addEventListener('click', () => { document.querySelectorAll('[data-auth-tab]').forEach(b => b.classList.toggle('is-active', b === btn)); $('#signin-form').hidden = btn.dataset.authTab !== 'signin'; $('#signup-form').hidden = btn.dataset.authTab !== 'signup'; show(false, ''); }));
+    $('#signin-form').addEventListener('submit', async e => {
+      e.preventDefault(); const f = new FormData(e.target); show(false, '');
+      const {error} = await client.auth.signInWithPassword({email: String(f.get('email')).trim(), password: String(f.get('password'))});
+      if (error) return show(false, friendly(error)); go(next);
+    });
+    $('#signup-form').addEventListener('submit', async e => {
+      e.preventDefault(); const f = new FormData(e.target); show(false, '');
+      const name = String(f.get('name')).trim(), phone = String(f.get('phone')).replace(/\D/g, '').replace(/^91(?=\d{10}$)/, ''), email = String(f.get('email')).trim(), password = String(f.get('password'));
+      if (name.length < 2) return show(false, 'Please enter your name.');
+      if (!/^[6-9]\d{9}$/.test(phone)) return show(false, 'Please enter a valid 10-digit mobile number.');
+      if (password.length < 8) return show(false, 'Password must be at least 8 characters.');
+      const {data, error} = await client.auth.signUp({email, password, options: {data: {full_name: name, phone}}});
+      if (error) return show(false, friendly(error));
+      if (data.session) go(next); else show(true, 'Account created. Please check your email to confirm it, then sign in.');
+    });
+  }
+  const orderCard = o => `<article class="order-card"><div class="order-top"><div><strong>${safe(o.order_number)}</strong><small>${new Date(o.created_at).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}</small></div><span class="order-status status-${safe(String(o.status).toLowerCase())}">${safe(o.status)}</span></div><ul class="order-items">${(o.order_items || []).map(i => `<li><span>${safe(i.product_name)}${i.size ? ` (Size ${safe(i.size)})` : ''} × ${i.quantity}</span><span>${money(i.unit_price * i.quantity)}</span></li>`).join('')}</ul><div class="order-meta"><span>Total <strong>${money(o.total)}</strong></span><span>Payment: ${safe({COD: 'Cash on Delivery', UPI: 'UPI', WhatsApp: 'To be discussed'}[o.payment_method] || o.payment_method)}</span></div><p class="small-note">Delivery address: ${safe(o.address)}</p><a class="button button-ghost button-small" target="_blank" rel="noopener" href="https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent('Hello! I have a question about my order ' + o.order_number)}">Ask about this order</a></article>`;
+  async function ordersPage() {
+    const box = $('#orders-view'); if (!box) return;
+    const client = getClient();
+    if (!client) { box.innerHTML = '<p>Customer accounts are not active yet.</p>'; return; }
+    const {data: {session}} = await client.auth.getSession();
+    if (!session) { box.innerHTML = '<div class="empty-state"><span>♡</span><h3>Please sign in</h3><p>Sign in to see the orders you placed with your account.</p><a class="button" href="login.html?next=orders.html">Sign in or create account</a></div>'; return; }
+    const {data, error} = await client.from('orders').select('*, order_items(*)').order('created_at', {ascending: false});
+    if (error) { console.error(error); box.innerHTML = '<p class="form-error">We could not load your orders right now. Please try again in a moment.</p>'; return; }
+    box.innerHTML = `<div class="orders-head"><p>Signed in as <strong>${safe(session.user.email)}</strong></p><button class="button button-ghost button-small" id="logout-btn" type="button">Sign out</button></div>` + (data.length ? data.map(orderCard).join('') : '<div class="empty-state"><span>♡</span><h3>No orders yet</h3><p>Orders you place while signed in will appear here.</p><a class="button" href="shop.html">Start shopping</a></div>');
+    $('#logout-btn').onclick = async () => { await client.auth.signOut(); location.reload(); };
+  }
   async function init() {
     await loadSharedProducts();
-    header(); homePage(); productPage(); cartPage(); checkoutPage(); shopPage(); wishlistPage(); adminPage();
+    header(); homePage(); productPage(); cartPage(); checkoutPage(); shopPage(); wishlistPage(); accountPage(); ordersPage(); adminPage();
     // Populate business contact links from js/config.js once the real details are supplied.
     $$('[data-whatsapp-link], .whatsapp-float').forEach(link => { link.href = validWhatsApp() ? `https://wa.me/${CONFIG.whatsapp}` : 'contact.html'; });
     $$('[data-phone-link]').forEach(link => { link.href = /^\+?[0-9 -]{8,18}$/.test(CONFIG.phone || '') && !String(CONFIG.phone).includes('X') ? `tel:${CONFIG.phone.replace(/[^0-9+]/g,'')}` : 'contact.html'; });
